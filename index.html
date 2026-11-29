@@ -1,0 +1,202 @@
+
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sticker Audio V2</title>
+<style>
+body{
+background:#101114;color:white;
+font-family:Arial;text-align:center;
+padding:20px;
+}
+label,button{
+display:block;background:#25D366;
+color:#000;padding:16px;
+margin:12px auto;border:0;
+border-radius:12px;width:85%;
+font-size:16px;box-sizing:border-box;
+}
+input{display:none}
+canvas{
+width:100%;max-width:320px;
+background:#222;border-radius:18px;
+}
+audio{width:100%}
+</style>
+</head>
+<body>
+<h1>Sticker Audio V2</h1>
+
+<label for="foto">Seleccionar imagen</label>
+<input id="foto" type="file" accept="image/*">
+
+<label for="clip">Seleccionar video</label>
+<input id="clip" type="file" accept="video/*">
+
+<label for="sonido">Seleccionar audio</label>
+<input id="sonido" type="file" accept="audio/*">
+
+<canvas id="lienzo" width="512" height="512"></canvas>
+<audio id="audio" controls></audio>
+
+<button id="crear">Crear video con audio</button>
+<button id="compartir" hidden>Compartir video</button>
+<p id="estado">Selecciona tus archivos</p>
+
+<script>
+const $=id=>document.getElementById(id);
+const c=$('lienzo');
+const ctx=c.getContext('2d');
+const a=$('audio');
+let visual=null;
+let resultado=null;
+let ocupado=false;
+let ac,source;
+
+function mensaje(t){
+$('estado').textContent=t;
+}
+
+function dibujar(){
+ctx.clearRect(0,0,512,512);
+ctx.fillStyle='#000';
+ctx.fillRect(0,0,512,512);
+if(visual){
+const w=visual.videoWidth||visual.naturalWidth;
+const h=visual.videoHeight||visual.naturalHeight;
+if(w&&h){
+const s=Math.min(512/w,512/h);
+ctx.drawImage(visual,
+(512-w*s)/2,(512-h*s)/2,w*s,h*s);
+}
+}
+requestAnimationFrame(dibujar);
+}
+dibujar();
+
+$('foto').onchange=e=>{
+const f=e.target.files[0];
+if(!f||ocupado)return;
+if(visual instanceof HTMLVideoElement)visual.pause();
+const img=new Image();
+img.onload=()=>{
+visual=img;
+mensaje('Imagen cargada');
+};
+img.onerror=()=>mensaje('Imagen incompatible');
+img.src=URL.createObjectURL(f);
+};
+
+$('clip').onchange=e=>{
+const f=e.target.files[0];
+if(!f||ocupado)return;
+if(visual instanceof HTMLVideoElement)visual.pause();
+const v=document.createElement('video');
+v.muted=true;
+v.playsInline=true;
+v.loop=true;
+v.onloadeddata=()=>{
+visual=v;
+v.play().catch(()=>{});
+mensaje('Video cargado');
+};
+v.onerror=()=>mensaje('Video incompatible');
+v.src=URL.createObjectURL(f);
+};
+
+$('sonido').onchange=e=>{
+const f=e.target.files[0];
+if(!f||ocupado)return;
+a.src=URL.createObjectURL(f);
+mensaje('Audio seleccionado');
+};
+
+$('crear').onclick=async()=>{
+if(ocupado)return;
+if(!visual||!a.src){
+mensaje('Selecciona imagen o video y audio');
+return;
+}
+if(!window.MediaRecorder||!c.captureStream){
+mensaje('Este navegador no permite exportar video');
+return;
+}
+ocupado=true;
+$('compartir').hidden=true;
+let stream,rec;
+try{
+const AudioCtx=window.AudioContext||
+window.webkitAudioContext;
+if(!ac){
+ac=new AudioCtx();
+source=ac.createMediaElementSource(a);
+source.connect(ac.destination);
+}
+await ac.resume();
+const dest=ac.createMediaStreamDestination();
+source.connect(dest);
+stream=c.captureStream(25);
+dest.stream.getAudioTracks().forEach(t=>stream.addTrack(t));
+
+const tipos=['video/mp4','video/webm'];
+const tipo=tipos.find(t=>MediaRecorder.isTypeSupported(t));
+rec=tipo?new MediaRecorder(stream,{mimeType:tipo}):
+new MediaRecorder(stream);
+const partes=[];
+rec.ondataavailable=e=>{
+if(e.data.size)partes.push(e.data);
+};
+rec.onstop=()=>{
+const mime=rec.mimeType||'video/webm';
+const ext=mime.includes('mp4')?'mp4':'webm';
+resultado=new File(partes,'sticker.'+ext,{type:mime});
+stream.getTracks().forEach(t=>t.stop());
+source.disconnect(dest);
+a.pause();
+ocupado=false;
+$('compartir').hidden=false;
+mensaje('Video creado');
+};
+a.pause();
+a.currentTime=0;
+if(visual instanceof HTMLVideoElement){
+visual.currentTime=0;
+await visual.play();
+}
+rec.start();
+await a.play();
+mensaje('Grabando video...');
+a.onended=()=>{
+if(rec.state==='recording')rec.stop();
+};
+setTimeout(()=>{
+if(rec.state==='recording')rec.stop();
+},15000);
+}catch(e){
+if(rec&&rec.state==='recording')rec.stop();
+if(stream)stream.getTracks().forEach(t=>t.stop());
+ocupado=false;
+mensaje('Error: '+e.message);
+}
+};
+
+$('compartir').onclick=async()=>{
+if(!resultado)return;
+try{
+if(navigator.canShare&&navigator.canShare({files:[resultado]})){
+await navigator.share({files:[resultado]});
+}else{
+const link=document.createElement('a');
+link.href=URL.createObjectURL(resultado);
+link.download=resultado.name;
+link.click();
+}
+}catch(e){
+mensaje('No se completó el envío');
+}
+};
+</script>
+</body>
+</html>
